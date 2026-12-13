@@ -1,0 +1,12 @@
+import "../src/lib" as cache
+
+let seconds = [10]
+let hot = cache.create(2, 5, fn() -> seconds[0])
+cache.put(hot, "report", {rows: 12})
+cache.put(hot, "other", 7)
+print cache.get(hot, "report")
+cache.put(hot, "next", 8)
+assert(not cache.lookup(hot, "other").hit)
+seconds[0] = 15
+assert(cache.prune(hot) == 2)
+print cache.stats(hot)
