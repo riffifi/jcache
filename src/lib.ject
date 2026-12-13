@@ -29,7 +29,7 @@ export fn create(capacity=128, ttl=nil, clock=nil)
         clock = clock_seconds
     end
     return {
-        capacity: capacity, ttl: ttl, clock: clock, entries: {}, count: 0,
+        capacity: capacity, ttl: ttl, clock: clock, entries: {}, loading: {}, count: 0,
         revision: 0, last_now: 0,
         hits: 0, misses: 0, evictions: 0, expirations: 0
     }
@@ -143,6 +143,40 @@ export fn get(cache, key, fallback=nil)
         return answer.value
     end
     return fallback
+end
+
+# Load only after a miss. Loader errors propagate and are never cached.
+export fn remember(cache, key, loader, ttl="default")
+    valid_key(key)
+    let kind = type_of(loader)
+    if kind != "function" and kind != "lambda" then
+        throw "jcache: loader must be a named function or lambda"
+    end
+    if ttl != "default" then
+        valid_ttl(ttl)
+    end
+    let answer = lookup(cache, key)
+    if answer.hit then
+        return answer
+    end
+    if has_key(cache.loading, key) then
+        throw "jcache: recursive load for the same key"
+    end
+    if len(keys(cache.loading)) >= 64 then
+        throw "jcache: too many nested loads"
+    end
+    let pending = cache.loading
+    pending[key] = true
+    let value = nil
+    try
+        value = loader(key)
+    catch e
+        cache.loading = delete(cache.loading, key)
+        throw e
+    end
+    cache.loading = delete(cache.loading, key)
+    put(cache, key, value, ttl)
+    return {hit: false, value: value}
 end
 
 export fn remove(cache, key)
