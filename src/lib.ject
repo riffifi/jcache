@@ -1,0 +1,177 @@
+import "datetime" as time
+
+const MAX_CAPACITY = 4096
+const MAX_TTL = 31536000
+const MAX_CLOCK = 9000000000000000
+
+fn valid_ttl(ttl)
+    if ttl != nil and (type_of(ttl) != "integer" or ttl < 1 or ttl > MAX_TTL) then
+        throw "jcache: TTL must be nil or an integer from 1 to 31536000 seconds"
+    end
+end
+
+fn valid_key(key)
+    if type_of(key) != "string" or len(key) == 0 or len(key) > 1024 then
+        throw "jcache: key must be a non-empty string of at most 1024 characters"
+    end
+end
+
+fn clock_seconds()
+    return time.timestamp()
+end
+
+export fn create(capacity=128, ttl=nil, clock=nil)
+    if type_of(capacity) != "integer" or capacity < 1 or capacity > MAX_CAPACITY then
+        throw "jcache: capacity must be an integer from 1 to 4096"
+    end
+    valid_ttl(ttl)
+    if clock == nil then
+        clock = clock_seconds
+    end
+    return {
+        capacity: capacity, ttl: ttl, clock: clock, entries: {}, count: 0,
+        revision: 0, last_now: 0,
+        hits: 0, misses: 0, evictions: 0, expirations: 0
+    }
+end
+
+fn now(cache)
+    let clock = cache.clock
+    let current = clock()
+    if type_of(current) != "integer" or current < 0 or current > MAX_CLOCK then
+        throw "jcache: clock must return nonnegative integer seconds"
+    end
+    if current > cache.last_now then
+        cache.last_now = current
+    end
+    return cache.last_now
+end
+
+fn erase(cache, key)
+    cache.entries = delete(cache.entries, key)
+    cache.count -= 1
+end
+
+fn expired(entry, current)
+    return entry.expiry != nil and entry.expiry <= current
+end
+
+fn expire(cache, current)
+    let gone = 0
+    let keep = {}
+    for key in keys(cache.entries) do
+        let entry = cache.entries[key]
+        if expired(entry, current) then
+            gone += 1
+        else
+            keep[key] = entry
+        end
+    end
+    if gone > 0 then
+        cache.entries = keep
+        cache.count -= gone
+        cache.expirations += gone
+    end
+    return gone
+end
+
+fn evict(cache)
+    let oldest = nil
+    let victim = nil
+    for key in keys(cache.entries) do
+        let tick = cache.entries[key].used
+        if oldest == nil or tick < oldest then
+            oldest = tick
+            victim = key
+        end
+    end
+    erase(cache, victim)
+    cache.evictions += 1
+end
+
+# Omit ttl to use the cache default. Pass nil for no expiry.
+export fn put(cache, key, value, ttl="default")
+    valid_key(key)
+    if ttl == "default" then
+        ttl = cache.ttl
+    end
+    valid_ttl(ttl)
+    let current = now(cache)
+    let deadline = nil
+    if ttl != nil then
+        deadline = current + ttl
+    end
+    if has_key(cache.entries, key) and expired(cache.entries[key], current) then
+        erase(cache, key)
+        cache.expirations += 1
+    end
+    if not has_key(cache.entries, key) then
+        if cache.count >= cache.capacity then
+            expire(cache, current)
+            if cache.count >= cache.capacity then
+                evict(cache)
+            end
+        end
+        cache.count += 1
+    end
+    cache.revision += 1
+    let entries = cache.entries
+    entries[key] = {value: value, expiry: deadline, used: cache.revision}
+end
+
+export fn lookup(cache, key)
+    valid_key(key)
+    let current = now(cache)
+    if has_key(cache.entries, key) then
+        let entry = cache.entries[key]
+        if not expired(entry, current) then
+            cache.revision += 1
+            entry.used = cache.revision
+            cache.hits += 1
+            return {hit: true, value: entry.value}
+        end
+        erase(cache, key)
+        cache.expirations += 1
+    end
+    cache.misses += 1
+    return {hit: false, value: nil}
+end
+
+export fn get(cache, key, fallback=nil)
+    let answer = lookup(cache, key)
+    if answer.hit then
+        return answer.value
+    end
+    return fallback
+end
+
+export fn remove(cache, key)
+    valid_key(key)
+    if not has_key(cache.entries, key) then
+        return false
+    end
+    let live = not expired(cache.entries[key], now(cache))
+    erase(cache, key)
+    if not live then
+        cache.expirations += 1
+    end
+    return live
+end
+
+export fn prune(cache)
+    return expire(cache, now(cache))
+end
+
+export fn stats(cache)
+    prune(cache)
+    return {
+        size: cache.count, capacity: cache.capacity, hits: cache.hits,
+        misses: cache.misses, evictions: cache.evictions, expirations: cache.expirations
+    }
+end
+
+export fn clear(cache)
+    cache.entries = {}
+    cache.count = 0
+    cache.revision = 0
+end
