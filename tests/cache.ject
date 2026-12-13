@@ -1,0 +1,43 @@
+import "../src/lib" as cache
+
+let counter = [100]
+let c = cache.create(2, 5, fn() -> counter[0])
+cache.put(c, "one", 1)
+cache.put(c, "nil", nil, nil)
+assert(cache.lookup(c, "nil") == {hit: true, value: nil})
+assert(cache.get(c, "one") == 1)
+cache.put(c, "two", 2)
+assert(not cache.lookup(c, "nil").hit)
+assert(cache.stats(c).evictions == 1)
+
+counter[0] = 103
+assert(cache.get(c, "one") == 1)
+counter[0] = 101
+cache.put(c, "never", "yes", nil)
+assert(cache.get(c, "never") == "yes")
+counter[0] = 105
+assert(not cache.lookup(c, "one").hit)
+assert(cache.stats(c).size == 1)
+assert(cache.stats(c).expirations == 1)
+assert(cache.get(c, "missing", 42) == 42)
+assert(cache.remove(c, "never"))
+assert(not cache.remove(c, "never"))
+assert(cache.stats(c).size == 0)
+
+let p = cache.create(2, nil, fn() -> counter[0])
+cache.put(p, "short", 7, 1)
+cache.put(p, "keep", 8)
+counter[0] = 106
+cache.put(p, "new", 9)
+assert(cache.stats(p) == {size: 2, capacity: 2, hits: 0, misses: 0, evictions: 0, expirations: 1})
+cache.put(p, "new", 10)
+assert(cache.get(p, "new") == 10 and cache.stats(p).size == 2)
+cache.clear(p)
+assert(cache.stats(p).size == 0 and cache.stats(p).hits == 1)
+let rejected = false
+try
+    cache.put(p, "bad", 1, 0)
+catch e
+    rejected = "TTL" in to_string(e)
+end
+assert(rejected)
