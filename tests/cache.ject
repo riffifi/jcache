@@ -41,3 +41,47 @@ catch e
     rejected = "TTL" in to_string(e)
 end
 assert(rejected)
+
+# A successful nil is a hit too. Expiry is measured from the end of loading.
+let clock = [200]
+let counts = [0]
+let memo = cache.create(3, 10, fn() -> clock[0])
+fn load_nil(key)
+    assert(key == "nil-value")
+    counts[0] += 1
+    clock[0] = 201
+    return nil
+end
+assert(cache.remember(memo, "nil-value", load_nil) == {hit: false, value: nil})
+clock[0] = 210
+assert(cache.remember(memo, "nil-value", load_nil) == {hit: true, value: nil})
+assert(counts[0] == 1)
+clock[0] = 211
+assert(not cache.lookup(memo, "nil-value").hit)
+
+let errors = 0
+try
+    cache.remember(memo, "error", fn(_key)
+        throw "transient failure"
+    end)
+catch e
+    assert("transient failure" in to_string(e))
+    errors += 1
+end
+assert(cache.remember(memo, "error", fn(_key) -> 42) == {hit: false, value: 42})
+
+fn loop(key)
+    return cache.remember(memo, key, loop)
+end
+try
+    cache.remember(memo, "cycle", loop)
+catch e
+    assert("recursive load" in to_string(e))
+    errors += 1
+end
+assert(errors == 2)
+assert(cache.remember(memo, "cycle", fn(_key) -> "recovered").value == "recovered")
+fn nested(_key)
+    return cache.remember(memo, "inner", fn(_inner_key) -> 12).value + 1
+end
+assert(cache.remember(memo, "outer", nested).value == 13)
