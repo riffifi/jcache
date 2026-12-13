@@ -10,3 +10,7 @@ assert(not cache.lookup(hot, "other").hit)
 seconds[0] = 15
 assert(cache.prune(hot) == 2)
 print cache.stats(hot)
+
+let loaded = cache.remember(hot, "profile:1", fn(key) -> {lookup: key})
+print loaded  # hit=false: loader populated the cache
+print cache.remember(hot, "profile:1", fn(_key) -> nil)  # hit=true
