@@ -1,0 +1,7 @@
+[package]
+name = "jcache"
+version = "0.1.0"
+edition = "2026"
+entry = "src/lib.ject"
+
+[dependencies]
